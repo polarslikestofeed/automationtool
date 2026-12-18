@@ -4,8 +4,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, errText } from "./api";
 import { hotkeyFromEvent } from "./keyboard";
 import { DatalistOfWindows, StepEditor } from "./StepEditor";
-import type { RunEvent, Settings, Step, StepType, Workflow, WorkflowSummary } from "./types";
-import { STEP_LABELS, newStep } from "./types";
+import type { NewStepType, RunEvent, Settings, Step, Workflow, WorkflowSummary } from "./types";
+import { STEP_GROUPS, STEP_LABELS, blockLayout, newStep } from "./types";
 
 type Toast = { text: string; error?: boolean } | null;
 
@@ -203,7 +203,13 @@ export default function App() {
       [steps[i], steps[j]] = [steps[j], steps[i]];
       return { ...w, steps };
     });
-  const addStep = (type: Exclude<StepType, "legacy">) => update((w) => ({ ...w, steps: [...w.steps, newStep(type)] }));
+  // If and Repeat come with their End, so blocks always line up.
+  const addStep = (type: NewStepType) =>
+    update((w) => ({
+      ...w,
+      steps: [...w.steps, newStep(type), ...(type === "if" || type === "repeat" ? [newStep("end")] : [])],
+    }));
+  const layout = useMemo(() => blockLayout(draft?.steps ?? []), [draft]);
 
   const shown = useMemo(
     () => list.filter((w) => w.name.toLowerCase().includes(filter.toLowerCase())),
@@ -307,12 +313,19 @@ export default function App() {
               </label>
             </section>
 
+            {layout.problem && <div className="problems">⚠ {layout.problem}</div>}
+            <p className="hint vars-hint">
+              Use <code>{"{{name}}"}</code> in text to insert a variable. Built in: <code>{"{{clipboard}}"}</code>,{" "}
+              <code>{"{{date}}"}</code>, <code>{"{{time}}"}</code>, <code>{"{{repeat}}"}</code>.
+            </p>
             <section className="steps">
               {draft.steps.map((s, i) => (
                 <StepEditor
                   key={i}
                   step={s}
                   index={i}
+                  depth={layout.depth[i] ?? 0}
+                  workflows={list.filter((w) => w.id !== currentId)}
                   active={!!runningHere && running!.index === i}
                   keyNames={keyNames}
                   windowTitles={windowTitles}
@@ -327,8 +340,13 @@ export default function App() {
             </section>
 
             <section className="add-step">
-              {(Object.keys(STEP_LABELS) as Exclude<StepType, "legacy">[]).map((t) => (
-                <button key={t} onClick={() => addStep(t)}>+ {STEP_LABELS[t]}</button>
+              {STEP_GROUPS.map((g) => (
+                <div key={g.label} className="add-group">
+                  <span className="add-label">{g.label}</span>
+                  {g.types.map((t) => (
+                    <button key={t} onClick={() => addStep(t)}>+ {STEP_LABELS[t]}</button>
+                  ))}
+                </div>
               ))}
             </section>
           </>
@@ -412,6 +430,10 @@ function SettingsPanel({ onSaved, onError }: { onSaved: () => void; onError: (e:
       <label>
         Stop a running workflow
         <HotkeyInput value={s.stopHotkey} onChange={(v) => setS({ ...s, stopHotkey: v })} />
+      </label>
+      <label>
+        Continue a paused workflow
+        <HotkeyInput value={s.continueHotkey} onChange={(v) => setS({ ...s, continueHotkey: v })} />
       </label>
       <label>
         Open the quick menu

@@ -11,7 +11,9 @@ It's a Tauri 2 app with a Rust engine that calls the Windows APIs directly. It w
 - **Stop**: press `Ctrl+Alt+Escape` (you can change this in Settings) to stop whatever is running.
 - **Quick menu**: press `Ctrl+Alt+Space` (also changeable), type to filter, and press Enter to run.
 - **Tray**: closing the window keeps Keyflow in the tray. Right-click the tray icon to run workflows or quit.
-- **Old workflows**: *Import old .sw files* converts files from the old app. Steps the new app doesn't support yet (if, repeat, prompts, sub-workflows, drag, hold/release, wait-for-keypress) are kept as greyed-out "Old step" entries and skipped when the workflow runs.
+- **Logic**: *If* (on the clipboard, a variable, the active window, or whether a window is open) with an optional *Else*, *Repeat N times*, *Pause* (waits for *Continue* or `Ctrl+Alt+Enter`), and *Run workflow*, which reuses another workflow's steps. Adding an *If* or *Repeat* also adds its *End*.
+- **Variables**: *Ask me* pops up a question, *Set variable* stores a value, and *Copy selection* puts the selected text into a variable. Write `{{name}}` in any text to use one. `{{clipboard}}`, `{{date}}`, `{{time}}` and `{{repeat}}` (the current pass of a Repeat) are always available.
+- **Old workflows**: *Import old .sw files* converts files from the old app. It converts if, repeat, prompts, sub-workflows, drag, hold/release and wait-for-keypress too. Anything it doesn't recognise is kept as a greyed-out "Old step" entry and skipped when the workflow runs.
 
 Workflows are plain JSON files in `Documents\Keyflow Workflows` (you can change this in Settings), one file per workflow. The file name is the workflow's name.
 
@@ -31,10 +33,27 @@ Workflows are plain JSON files in `Documents\Keyflow Workflows` (you can change 
     { "type": "focusWindow", "window": "Untitled", "timeout": 5 },
     { "type": "click", "button": "left", "x": 120, "y": 80, "relativeTo": "window" },
     { "type": "openUrl", "url": "example.com" },
+    { "type": "ask", "name": "invoice", "prompt": "Invoice number?" },
+    { "type": "if", "condition": { "subject": "variable", "variable": "invoice", "op": "startsWith", "value": "INV", "negate": false } },
+    { "type": "text", "text": "{{invoice}}" },
+    { "type": "else" },
+    { "type": "pause", "message": "Check the number, then continue" },
+    { "type": "end" },
+    { "type": "repeat", "times": 3 },
+    { "type": "keyHold", "key": "shift", "release": false },
+    { "type": "drag", "fromX": 10, "fromY": 10, "toX": 200, "toY": 10, "relativeTo": "window" },
+    { "type": "keyHold", "key": "shift", "release": true },
+    { "type": "end" },
+    { "type": "setVariable", "name": "stamp", "value": "{{date}} {{time}}" },
+    { "type": "copySelection", "name": "selection" },
+    { "type": "setClipboard", "text": "{{selection}} ({{stamp}})" },
+    { "type": "runWorkflow", "workflow": "Shared/Login.json" },
     { "type": "comment", "text": "notes" }
   ]
 }
 ```
+
+- Conditions: `subject` is `clipboard`, `variable`, `activeWindow` or `windowExists`. `op` is `equals`, `contains`, `startsWith`, `endsWith`, `isEmpty` or `matches` (a regular expression). Comparisons ignore case and surrounding spaces.
 
 - `window` (and `focusWindow`) matches a window whose title contains the text (case-insensitive), or the program when the text ends in `.exe`.
 - Key names: single characters (`a`, `7`, `;`) or `Enter`, `Tab`, `Esc`, `Space`, `Backspace`, `Delete`, `Home`, `End`, `PgUp`, `PgDn`, `Up`/`Down`/`Left`/`Right`, `F1`–`F24`, `LWin`, `AppsKey`, `PrintScreen`, `Numpad0`–`Numpad9`, media and volume keys.
@@ -70,5 +89,6 @@ Both need Microsoft Edge WebView2, which is built into Windows 10 and 11.
 
 ## Roadmap
 
-- **Milestone 2**: if/else on clipboard, window or variables; repeat; prompt for a value and type it; run another workflow; wait for a keypress; drag; hold and release keys; type the clipboard. Also convert the matching old steps.
-- **Later**: record a workflow from your actions, per-app workflow lists, and step drag-and-drop.
+- Record a workflow from your actions
+- Per-app workflow lists in the quick menu
+- Drag-and-drop to reorder steps

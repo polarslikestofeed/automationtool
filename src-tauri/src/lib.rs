@@ -5,7 +5,8 @@ mod platform;
 mod store;
 mod workflow;
 
-use engine::{Engine, RunEvent};
+use engine::{Engine, Host, Reply, RunEvent};
+use std::sync::Arc;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -23,6 +24,7 @@ const TRAY_ID: &str = "main";
 #[derive(Clone, Debug)]
 enum HotkeyAction {
     Stop,
+    Continue,
     QuickMenu,
     Run(String),
 }
@@ -32,6 +34,94 @@ struct AppState {
     engine: Engine,
     hotkeys: Mutex<HashMap<u32, HotkeyAction>>,
     hotkey_problems: Mutex<Vec<String>>,
+    dialog: Mutex<Option<DialogInfo>>,
+    reply: Reply,
+}
+
+/// What the small dialog window is showing while a workflow waits.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct DialogInfo {
+    /// "ask" or "pause"
+    kind: &'static str,
+    text: String,
+    workflow: String,
+}
+
+struct AppHost {
+    app: AppHandle,
+    name: String,
+}
+
+impl AppHost {
+    fn dialog(&self, kind: &'static str, text: &str, cancelled: &dyn Fn() -> bool) -> Option<Option<String>> {
+        let state = self.app.state::<AppState>();
+        let previous = platform::foreground();
+        state.reply.clear();
+        *state.dialog.lock().unwrap() = Some(DialogInfo { kind, text: text.to_string(), workflow: self.name.clone() });
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || show_dialog(&app, kind == "ask"));
+        let answer = state.reply.wait(cancelled);
+        *state.dialog.lock().unwrap() = None;
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            if let Some(w) = app.get_webview_window("dialog") {
+                let _ = w.hide();
+            }
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        platform::refocus(previous);
+        std::thread::sleep(Duration::from_millis(100));
+        answer
+    }
+}
+
+impl Host for AppHost {
+    fn ask(&self, prompt: &str, cancelled: &dyn Fn() -> bool) -> Option<String> {
+        self.dialog("ask", prompt, cancelled).flatten()
+    }
+    fn pause(&self, message: &str, cancelled: &dyn Fn() -> bool) -> bool {
+        matches!(self.dialog("pause", message, cancelled), Some(Some(_)))
+    }
+    fn load(&self, id: &str) -> Result<Workflow, String> {
+        self.app.state::<AppState>().store.lock().unwrap().read(id)
+    }
+}
+
+fn show_dialog(app: &AppHandle, ask: bool) {
+    let window = match app.get_webview_window("dialog") {
+        Some(w) => w,
+        None => match WebviewWindowBuilder::new(app, "dialog", WebviewUrl::App("index.html?view=dialog".into()))
+            .title("Workflow")
+            .inner_size(380.0, 190.0)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false)
+            .build()
+        {
+            Ok(w) => w,
+            Err(_) => return,
+        },
+    };
+    if ask {
+        let _ = window.center();
+    } else if let Ok(Some(m)) = window.current_monitor().or_else(|_| app.primary_monitor()) {
+        // Bottom-right corner, out of the way of manual work.
+        let (size, pos) = (m.size(), m.position());
+        let scale = m.scale_factor();
+        let (w, h) = ((380.0 * scale) as i32, (190.0 * scale) as i32);
+        let margin = (24.0 * scale) as i32;
+        let x = pos.x + size.width as i32 - w - margin;
+        let y = pos.y + size.height as i32 - h - margin * 3;
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    let _ = window.emit("dialog-changed", ());
+    let _ = window.show();
+    if ask {
+        let _ = window.set_focus();
+    }
 }
 
 type Res<T> = Result<T, String>;
@@ -41,7 +131,8 @@ type Res<T> = Result<T, String>;
 fn start_run(app: &AppHandle, name: String, wf: Workflow) -> Res<()> {
     let state = app.state::<AppState>();
     let handle = app.clone();
-    state.engine.start(name, wf, move |ev| {
+    let host = Arc::new(AppHost { app: app.clone(), name: name.clone() });
+    state.engine.start(name, wf, host, move |ev| {
         if let RunEvent::Finished { name, error: Some(err), .. } = &ev {
             let _ = handle
                 .notification()
@@ -84,6 +175,7 @@ fn refresh_hotkeys(app: &AppHandle) {
     };
     let mut wanted: Vec<(String, HotkeyAction, String)> = vec![
         (settings.stop_hotkey.clone(), HotkeyAction::Stop, "Stop hotkey".into()),
+        (settings.continue_hotkey.clone(), HotkeyAction::Continue, "Continue hotkey".into()),
         (settings.menu_hotkey.clone(), HotkeyAction::QuickMenu, "Quick menu hotkey".into()),
     ];
     for w in &list {
@@ -130,6 +222,12 @@ fn on_hotkey(app: &AppHandle, shortcut: &Shortcut) {
     let action = state.hotkeys.lock().unwrap().get(&shortcut.id()).cloned();
     match action {
         Some(HotkeyAction::Stop) => state.engine.stop(),
+        Some(HotkeyAction::Continue) => {
+            let pausing = matches!(&*state.dialog.lock().unwrap(), Some(d) if d.kind == "pause");
+            if pausing {
+                state.reply.set(Some(String::new()));
+            }
+        }
         Some(HotkeyAction::QuickMenu) => show_quick_menu(app),
         Some(HotkeyAction::Run(id)) => {
             if state.engine.is_running() {
@@ -310,6 +408,19 @@ async fn run_workflow(app: AppHandle, id: String) -> Res<()> {
 }
 
 #[tauri::command]
+fn get_dialog(state: State<AppState>) -> Option<DialogInfo> {
+    state.dialog.lock().unwrap().clone()
+}
+
+/// The dialog's answer: a value (or "" to continue a pause), or null to stop.
+#[tauri::command]
+fn answer_dialog(state: State<AppState>, value: Option<String>) {
+    if state.dialog.lock().unwrap().is_some() {
+        state.reply.set(value);
+    }
+}
+
+#[tauri::command]
 fn stop_workflow(state: State<AppState>) {
     state.engine.stop();
 }
@@ -450,6 +561,8 @@ pub fn run() {
                 engine: Engine::default(),
                 hotkeys: Mutex::new(HashMap::new()),
                 hotkey_problems: Mutex::new(Vec::new()),
+                dialog: Mutex::new(None),
+                reply: Reply::default(),
             });
 
             let handle = app.handle().clone();
@@ -499,6 +612,8 @@ pub fn run() {
             run_draft,
             run_workflow,
             stop_workflow,
+            get_dialog,
+            answer_dialog,
             is_running,
             get_settings,
             set_settings,

@@ -6,6 +6,8 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::{mem, ptr, thread, time::Duration};
 use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::SYSTEMTIME;
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{
     GetProcessId, OpenProcess, QueryFullProcessImageNameW,
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -85,6 +87,13 @@ pub fn resolve_key(name: &str) -> Result<(u16, bool, bool), String> {
         }
     }
     Err(format!("Unknown key: {name}"))
+}
+
+/// Press (down = true) or release a single key.
+pub fn key_event(name: &str, down: bool) -> Result<(), String> {
+    let (vk, ext, _) = resolve_key(name)?;
+    send(&[vk_event(vk, ext, down)]);
+    Ok(())
 }
 
 pub fn press_key(name: &str, ctrl: bool, shift: bool, alt: bool, win: bool) -> Result<(), String> {
@@ -169,6 +178,10 @@ pub fn click(button: &str, clicks: u32) {
         }
         send(&[mouse(down), mouse(up)]);
     }
+}
+
+pub fn mouse_left(down: bool) {
+    send(&[mouse(if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP })]);
 }
 
 pub fn modifiers_held() -> bool {
@@ -267,23 +280,8 @@ pub fn list_windows() -> Vec<WindowInfo> {
 /// Match a window by `name.exe` (exact, case-insensitive) or by title
 /// substring (case-insensitive), in Z-order, skipping our own windows.
 fn find(query: &str) -> Option<HWND> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return None;
-    }
     let own = std::process::id();
-    let by_exe = q.ends_with(".exe");
-    top_windows().into_iter().find(|h| {
-        let pid = pid_of(*h);
-        if pid == own {
-            return false;
-        }
-        if by_exe {
-            exe_of_pid(pid).to_lowercase() == q
-        } else {
-            title_of(*h).to_lowercase().contains(&q)
-        }
-    })
+    top_windows().into_iter().find(|h| pid_of(*h) != own && matches(*h, query))
 }
 
 fn bring_to_front(hwnd: HWND) -> bool {
@@ -309,6 +307,47 @@ fn bring_to_front(hwnd: HWND) -> bool {
     }
 }
 
+fn matches(hwnd: HWND, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return false;
+    }
+    if q.ends_with(".exe") {
+        exe_of_pid(pid_of(hwnd)).to_lowercase() == q
+    } else {
+        title_of(hwnd).to_lowercase().contains(&q)
+    }
+}
+
+pub fn window_exists(query: &str) -> bool {
+    find(query).is_some()
+}
+
+pub fn active_window_matches(query: &str) -> bool {
+    let h = unsafe { GetForegroundWindow() };
+    !h.is_null() && matches(h, query)
+}
+
+pub fn get_clipboard() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
+pub fn set_clipboard(text: &str) -> Result<(), String> {
+    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    if text.is_empty() {
+        cb.clear().map_err(|e| e.to_string())
+    } else {
+        cb.set_text(text.to_string()).map_err(|e| e.to_string())
+    }
+}
+
+/// (year, month, day, hour, minute, second) in local time.
+pub fn local_datetime() -> (u16, u16, u16, u16, u16, u16) {
+    let mut t: SYSTEMTIME = unsafe { mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
 /// Find and focus a window, polling until `deadline` passes or `cancelled`.
 pub fn focus_window(
     query: &str,
@@ -329,6 +368,18 @@ pub fn focus_window(
             return Err(format!("Couldn't find or focus a window matching \"{query}\""));
         }
         thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Handle of the active window, to give focus back to later.
+pub fn foreground() -> isize {
+    unsafe { GetForegroundWindow() as isize }
+}
+
+pub fn refocus(handle: isize) {
+    let h = handle as HWND;
+    if !h.is_null() {
+        bring_to_front(h);
     }
 }
 

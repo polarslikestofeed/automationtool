@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Capture, Settings, WindowInfo, Workflow, WorkflowSummary } from "./types";
+import type { Capture, DialogInfo, Settings, WindowInfo, Workflow, WorkflowSummary } from "./types";
 
 export const api = {
   list: () => invoke<WorkflowSummary[]>("list_workflows"),
@@ -10,6 +10,8 @@ export const api = {
   remove: (id: string) => invoke<void>("delete_workflow", { id }),
   runDraft: (name: string, workflow: Workflow) => invoke<void>("run_draft", { name, workflow }),
   run: (id: string) => invoke<void>("run_workflow", { id }),
+  getDialog: () => invoke<DialogInfo | null>("get_dialog"),
+  answerDialog: (value: string | null) => invoke<void>("answer_dialog", { value }),
   stop: () => invoke<void>("stop_workflow"),
   isRunning: () => invoke<boolean>("is_running"),
   getSettings: () => invoke<Settings>("get_settings"),

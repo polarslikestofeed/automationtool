@@ -19,6 +19,9 @@ pub struct Settings {
     /// Hotkey that pops up the quick menu of workflows.
     #[serde(default = "default_menu_hotkey")]
     pub menu_hotkey: String,
+    /// Hotkey that continues a workflow waiting at a Pause step.
+    #[serde(default = "default_continue_hotkey")]
+    pub continue_hotkey: String,
 }
 
 fn default_stop_hotkey() -> String {
@@ -27,6 +30,9 @@ fn default_stop_hotkey() -> String {
 fn default_menu_hotkey() -> String {
     "Ctrl+Alt+Space".into()
 }
+fn default_continue_hotkey() -> String {
+    "Ctrl+Alt+Enter".into()
+}
 
 impl Settings {
     fn default_with(dir: PathBuf) -> Self {
@@ -34,6 +40,7 @@ impl Settings {
             workflows_dir: dir,
             stop_hotkey: default_stop_hotkey(),
             menu_hotkey: default_menu_hotkey(),
+            continue_hotkey: default_continue_hotkey(),
         }
     }
 }

@@ -70,11 +70,100 @@ pub enum Step {
         #[serde(default)]
         relative_to: RelativeTo,
     },
+    /// Hold a key down, or release it.
+    KeyHold {
+        key: String,
+        #[serde(default)]
+        release: bool,
+    },
+    /// Drag with the left mouse button.
+    Drag {
+        from_x: i32,
+        from_y: i32,
+        to_x: i32,
+        to_y: i32,
+        #[serde(default)]
+        relative_to: RelativeTo,
+    },
+    /// Start a block that runs only when the condition holds.
+    If { condition: Condition },
+    /// Optional middle of an If block.
+    Else,
+    /// Start a block that runs `times` times. `{{repeat}}` is the 1-based count.
+    Repeat {
+        #[serde(default = "one")]
+        times: u32,
+    },
+    /// Closes the nearest open If or Repeat.
+    End,
+    /// Store a value (templates allowed) in a variable.
+    SetVariable { name: String, value: String },
+    /// Ask for a value in a small dialog and store it in a variable.
+    Ask {
+        name: String,
+        #[serde(default)]
+        prompt: String,
+    },
+    /// Copy the selection (Ctrl+C) and store it in a variable.
+    CopySelection { name: String },
+    /// Put text (templates allowed) on the clipboard.
+    SetClipboard { text: String },
+    /// Run another workflow's steps here, sharing variables.
+    RunWorkflow { workflow: String },
+    /// Show a message and wait until the user clicks Continue or presses the
+    /// continue hotkey.
+    Pause {
+        #[serde(default)]
+        message: String,
+    },
     /// A note. Does nothing when run.
     Comment { text: String },
     /// A step imported from an old .sw file that isn't supported yet. Skipped when
     /// run; kept so it can be converted later.
     Legacy { raw: Value },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Condition {
+    pub subject: Subject,
+    /// Variable name, when `subject` is `variable`.
+    #[serde(default)]
+    pub variable: String,
+    #[serde(default)]
+    pub op: Op,
+    /// Text to compare with (templates allowed), or the window to look for.
+    #[serde(default)]
+    pub value: String,
+    /// Run the block when the condition is NOT true.
+    #[serde(default)]
+    pub negate: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Subject {
+    #[default]
+    Clipboard,
+    Variable,
+    /// The active window matches `value`.
+    ActiveWindow,
+    /// Some window matching `value` is open.
+    WindowExists,
+}
+
+/// Text comparisons ignore case and surrounding whitespace.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Op {
+    #[default]
+    Equals,
+    Contains,
+    StartsWith,
+    EndsWith,
+    IsEmpty,
+    /// Regular expression.
+    Matches,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]

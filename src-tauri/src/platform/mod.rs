@@ -30,6 +30,29 @@ mod other {
         Err(MSG.into())
     }
     pub fn type_char(_: char) {}
+    pub fn key_event(_: &str, _: bool) -> Result<(), String> {
+        Err(MSG.into())
+    }
+    pub fn mouse_left(_: bool) {}
+    pub fn foreground() -> isize {
+        0
+    }
+    pub fn refocus(_: isize) {}
+    pub fn window_exists(_: &str) -> bool {
+        false
+    }
+    pub fn active_window_matches(_: &str) -> bool {
+        false
+    }
+    pub fn get_clipboard() -> Option<String> {
+        None
+    }
+    pub fn set_clipboard(_: &str) -> Result<(), String> {
+        Err(MSG.into())
+    }
+    pub fn local_datetime() -> (u16, u16, u16, u16, u16, u16) {
+        (1970, 1, 1, 0, 0, 0)
+    }
     pub fn move_cursor(_: i32, _: i32) {}
     pub fn cursor_pos() -> (i32, i32) {
         (0, 0)

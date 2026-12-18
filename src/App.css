@@ -212,3 +212,30 @@ button.danger.subtle { background: transparent; }
 .quick-item.sel { background: var(--accent); color: white; }
 .quick-item.sel .wf-hotkey { background: rgba(0, 0, 0, 0.25); color: white; }
 .quick-error { color: var(--danger); font-size: 12px; }
+
+.var-name { width: 120px; font-family: Consolas, monospace; }
+.vars-hint { margin: 0 0 8px; }
+.vars-hint code { background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
+.step-if, .step-else, .step-repeat, .step-end { border-left-color: #e86fb0; }
+.step-else .step-body, .step-end .step-body { opacity: 0.7; }
+.step-setVariable, .step-ask, .step-copySelection, .step-setClipboard { border-left-color: #3fc1c9; }
+.step-runWorkflow, .step-pause { border-left-color: #e5c14c; }
+.step-keyHold { border-left-color: #5b8cff; }
+.step-drag { border-left-color: #ff9f5b; }
+.add-step { flex-direction: column; gap: 8px; }
+.add-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.add-label { width: 130px; color: var(--muted); font-size: 12px; }
+
+/* dialog window for Ask / Pause steps */
+.dialog {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+}
+.dialog-head { font-size: 12px; color: var(--muted); cursor: move; }
+.dialog-text { flex: 1; white-space: pre-wrap; overflow-y: auto; }
+.dialog-actions { display: flex; justify-content: space-between; }
