@@ -51,7 +51,12 @@ npm run tauri build    # installer in src-tauri/target/release/bundle/nsis
 cd src-tauri && cargo test
 ```
 
-Every push builds on GitHub Actions. Download the installer or portable `keyflow.exe` from the run's **Keyflow-windows** artifact.
+Every push builds on GitHub Actions. Each run has two downloads:
+
+- **Keyflow-portable**: a `Keyflow` folder with `Keyflow.exe` and a `Keyflow Workflows` folder. No install is needed. Run it from anywhere, including a USB stick. Because the `Keyflow Workflows` folder sits next to the exe, settings and workflows are stored there too, not in your user profile.
+- **Keyflow-installer**: a per-user installer that adds Start menu shortcuts.
+
+Both need Microsoft Edge WebView2, which is built into Windows 10 and 11.
 
 ### Layout
 

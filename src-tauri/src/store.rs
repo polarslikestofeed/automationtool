@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 pub const EXT: &str = "json";
+const PORTABLE_DIR: &str = "Keyflow Workflows";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -54,10 +55,20 @@ pub struct Store {
 
 impl Store {
     pub fn load(config_dir: PathBuf) -> Self {
+        // Portable mode: a "Keyflow Workflows" folder next to the exe means
+        // settings and workflows both live beside it, not in the user profile.
+        let portable_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.join(PORTABLE_DIR)))
+            .filter(|d| d.is_dir());
+        let config_dir = portable_dir
+            .as_ref()
+            .and_then(|d| d.parent().map(Path::to_path_buf))
+            .unwrap_or(config_dir);
         let settings_path = config_dir.join("settings.json");
-        let default_dir = dirs::document_dir()
-            .unwrap_or_else(|| config_dir.clone())
-            .join("Keyflow Workflows");
+        let default_dir = portable_dir.unwrap_or_else(|| {
+            dirs::document_dir().unwrap_or_else(|| config_dir.clone()).join(PORTABLE_DIR)
+        });
         let settings = fs::read_to_string(&settings_path)
             .ok()
             .and_then(|t| serde_json::from_str::<Settings>(&t).ok())
