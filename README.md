@@ -81,7 +81,7 @@ Both need Microsoft Edge WebView2, which is built into Windows 10 and 11. The in
 
 ### Privacy
 
-Keyflow makes no network connections, never reads keyboard state and installs no keyboard hooks. Hotkeys are registered with Windows' `RegisterHotKey`, and workflows only send the input you wrote into them.
+Keyflow makes no network connections and installs no keyboard hooks, and its own code never reads keyboard state. Hotkeys are registered with Windows' `RegisterHotKey`; the hotkey library only checks when a pressed hotkey is released. Workflows send only the input you wrote into them.
 
 ### Layout
 
