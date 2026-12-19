@@ -245,3 +245,21 @@ button.danger.subtle { background: transparent; }
 .step:hover .grip { opacity: 1; }
 .step.drag-over { box-shadow: 0 -3px 0 0 var(--accent); }
 .settings label.check-row { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
+
+button.record { color: #ff5f5f; }
+
+/* recording indicator */
+.recorder-bar {
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 14px;
+  background: #2a1517;
+  border: 1px solid #ff5f5f;
+  border-radius: 8px;
+  cursor: move;
+}
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #ff5f5f; animation: rec 1.2s infinite; }
+.rec-text { flex: 1; font-size: 13px; }
+@keyframes rec { 50% { opacity: 0.3; } }

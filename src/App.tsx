@@ -80,6 +80,15 @@ export default function App() {
         }
       }),
       listen<string[]>("hotkey-problems", ({ payload }) => setProblems(payload)),
+      listen<Step[]>("recording-finished", ({ payload }) => {
+        if (!draftRef.current) return;
+        if (payload.length === 0) {
+          notify("Nothing was recorded");
+          return;
+        }
+        update((w) => ({ ...w, steps: [...w.steps, ...payload] }));
+        notify(`Recorded ${payload.length} step${payload.length === 1 ? "" : "s"}. Ctrl+Z removes them.`);
+      }),
       // A workflow file changed outside the editor.
       listen("workflows-changed", async () => {
         await refreshList();
@@ -360,6 +369,14 @@ export default function App() {
                 ) : (
                   <button className="primary" onClick={runNow} title="Run (F5)">▶ Run</button>
                 )}
+                <button
+                  className="record"
+                  disabled={!!running}
+                  title="Record your clicks and typing as new steps. Keyboard and mouse are only watched while recording."
+                  onClick={() => api.startRecording().catch(fail)}
+                >
+                  ● Record
+                </button>
                 <button onClick={undo} title="Undo (Ctrl+Z)" disabled={!history.current.past.length}>↶</button>
                 <button onClick={redo} title="Redo (Ctrl+Y)" disabled={!history.current.future.length}>↷</button>
                 <button onClick={save} disabled={!dirty} title="Save (Ctrl+S)">{dirty ? "Save" : "Saved"}</button>

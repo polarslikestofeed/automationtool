@@ -11,6 +11,7 @@ It's a Tauri 2 app with a Rust engine that calls the Windows APIs directly. It w
 - **Stop**: press `Ctrl+Alt+Escape` (you can change this in Settings) to stop whatever is running.
 - **Quick menu**: press `Ctrl+Alt+Space` (also changeable), type to filter, and press Enter to run.
 - **Tray**: closing the window keeps Keyflow in the tray. Right-click the tray icon to run workflows or quit. Settings has an option to start Keyflow in the tray when you sign in to Windows.
+- **Recording**: click *● Record* in a workflow, then do the task. A red bar at the top of the screen shows that recording is on. Stop it with its *Stop* button or the stop hotkey. Your clicks, drags, typing and shortcuts are added as steps, along with switches between programs (as *Focus window*) and pauses of a second or more (as *Wait*). You can then edit them like any other steps; Ctrl+Z removes the whole recording.
 - **Editing**: drag a step by its number to move it. ▶ runs just that step, and ⏵⏵ runs from that step to the end. Ctrl+Z / Ctrl+Y undo and redo. Workflow files you change outside Keyflow are picked up automatically.
 - **Logic**: *If* (on the clipboard, a variable, the active window, or whether a window is open) with an optional *Else*, *Repeat N times*, *Pause* (waits for *Continue* or `Ctrl+Alt+Enter`), and *Run workflow*, which reuses another workflow's steps. Adding an *If* or *Repeat* also adds its *End*.
 - **Variables**: *Ask me* pops up a question, *Set variable* stores a value, and *Copy selection* puts the selected text into a variable. Write `{{name}}` in any text to use one. `{{clipboard}}`, `{{date}}`, `{{time}}` and `{{repeat}}` (the current pass of a Repeat) are always available.
@@ -81,7 +82,7 @@ Both need Microsoft Edge WebView2, which is built into Windows 10 and 11. The in
 
 ### Privacy
 
-Keyflow makes no network connections and installs no keyboard hooks, and its own code never reads keyboard state. Hotkeys are registered with Windows' `RegisterHotKey`; the hotkey library only checks when a pressed hotkey is released. Workflows send only the input you wrote into them.
+Keyflow makes no network connections. It watches the keyboard and mouse only while you are recording: the low-level hooks are installed when you click *Record*, shown by the red recording bar, and removed when you stop (or after 15 minutes at most). Recordings stay in memory until they become steps in your workflow; nothing is logged or saved anywhere else. Hotkeys are registered with Windows' `RegisterHotKey`; the hotkey library only checks when a pressed hotkey is released. Workflows send only the input you wrote into them.
 
 ### Layout
 

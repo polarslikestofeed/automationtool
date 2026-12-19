@@ -9,7 +9,7 @@ use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, REC
 use windows_sys::Win32::Foundation::SYSTEMTIME;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{
-    GetProcessId, OpenProcess, QueryFullProcessImageNameW,
+    GetCurrentThreadId, GetProcessId, OpenProcess, QueryFullProcessImageNameW,
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -418,3 +418,200 @@ pub fn shell_open(target: &str, args: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+// ---------- recording ----------
+//
+// Low-level keyboard and mouse hooks exist only between start_recording and
+// stop_recording, on a thread of their own. Nothing is recorded otherwise.
+
+mod rec {
+    use super::*;
+    use crate::recorder::{Ev, EvKind};
+    use crate::workflow::ClickButton;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, ToUnicodeEx};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+        KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_RBUTTONDOWN,
+        WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    };
+
+    const LLKHF_INJECTED: u32 = 0x10;
+    const LLMHF_INJECTED: u32 = 0x01;
+    /// Recording stops by itself after this long, in case it's forgotten.
+    const MAX_MS: u64 = 15 * 60 * 1000;
+
+    struct State {
+        start: Instant,
+        events: Vec<Ev>,
+        shift: bool,
+        exes: HashMap<u32, String>,
+    }
+
+    static STATE: Mutex<Option<State>> = Mutex::new(None);
+    static THREAD: AtomicU32 = AtomicU32::new(0);
+    static HANDLE: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+    fn context(st: &mut State) -> (String, (i32, i32), bool) {
+        unsafe {
+            let h = GetForegroundWindow();
+            if h.is_null() {
+                return (String::new(), (0, 0), false);
+            }
+            let pid = pid_of(h);
+            let own = pid == std::process::id();
+            let exe = st.exes.entry(pid).or_insert_with(|| exe_of_pid(pid)).clone();
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(h, &mut r);
+            (exe, (r.left, r.top), own)
+        }
+    }
+
+    fn push(kind: EvKind, st: &mut State) {
+        let (exe, origin, own) = context(st);
+        let t = st.start.elapsed().as_millis() as u64;
+        st.events.push(Ev { t, kind, exe, origin, own });
+        if t > MAX_MS {
+            let tid = THREAD.load(Ordering::SeqCst);
+            unsafe { PostThreadMessageW(tid, WM_QUIT, 0, 0) };
+        }
+    }
+
+    fn char_for(vk: u32, scan: u32, shift: bool) -> Option<char> {
+        unsafe {
+            let mut state = [0u8; 256];
+            if shift {
+                state[0x10] = 0x80;
+            }
+            if GetKeyState(0x14) & 1 == 1 {
+                state[0x14] = 1;
+            }
+            let layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), ptr::null_mut()));
+            let mut buf = [0u16; 8];
+            // Flag 4: don't change the keyboard state (keeps dead keys working).
+            let n = ToUnicodeEx(vk, scan, state.as_ptr(), buf.as_mut_ptr(), buf.len() as i32, 4, layout);
+            if n == 1 {
+                char::from_u32(buf[0] as u32)
+            } else {
+                None
+            }
+        }
+    }
+
+    unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if code >= 0 {
+            let k = &*(lp as *const KBDLLHOOKSTRUCT);
+            if k.flags & LLKHF_INJECTED == 0 {
+                if let Ok(mut guard) = STATE.lock() {
+                    if let Some(st) = guard.as_mut() {
+                        let vk = k.vkCode as u16;
+                        let down = matches!(wp as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                        let up = matches!(wp as u32, WM_KEYUP | WM_SYSKEYUP);
+                        if matches!(vk, 0x10 | 0xA0 | 0xA1) {
+                            st.shift = down;
+                        }
+                        if down {
+                            let ch = char_for(k.vkCode, k.scanCode, st.shift);
+                            push(EvKind::KeyDown { vk, ch }, st);
+                        } else if up {
+                            push(EvKind::KeyUp { vk }, st);
+                        }
+                    }
+                }
+            }
+        }
+        CallNextHookEx(ptr::null_mut(), code, wp, lp)
+    }
+
+    unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if code >= 0 {
+            let m = &*(lp as *const MSLLHOOKSTRUCT);
+            let (button, down) = match wp as u32 {
+                WM_LBUTTONDOWN => (Some(ClickButton::Left), true),
+                WM_LBUTTONUP => (Some(ClickButton::Left), false),
+                WM_RBUTTONDOWN => (Some(ClickButton::Right), true),
+                WM_RBUTTONUP => (Some(ClickButton::Right), false),
+                WM_MBUTTONDOWN => (Some(ClickButton::Middle), true),
+                WM_MBUTTONUP => (Some(ClickButton::Middle), false),
+                _ => (None, false),
+            };
+            if let (Some(button), true) = (button, m.flags & LLMHF_INJECTED == 0) {
+                if let Ok(mut guard) = STATE.lock() {
+                    if let Some(st) = guard.as_mut() {
+                        let (x, y) = (m.pt.x, m.pt.y);
+                        let kind = if down {
+                            EvKind::MouseDown { button, x, y }
+                        } else {
+                            EvKind::MouseUp { button, x, y }
+                        };
+                        push(kind, st);
+                    }
+                }
+            }
+        }
+        CallNextHookEx(ptr::null_mut(), code, wp, lp)
+    }
+
+    pub fn start() -> Result<(), String> {
+        let mut handle = HANDLE.lock().unwrap();
+        if handle.is_some() {
+            return Err("Already recording".into());
+        }
+        *STATE.lock().unwrap() =
+            Some(State { start: Instant::now(), events: Vec::new(), shift: false, exes: HashMap::new() });
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        *handle = Some(std::thread::spawn(move || unsafe {
+            THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
+            let module = GetModuleHandleW(ptr::null());
+            let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), module, 0);
+            let ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0);
+            if kb.is_null() || ms.is_null() {
+                if !kb.is_null() {
+                    UnhookWindowsHookEx(kb);
+                }
+                if !ms.is_null() {
+                    UnhookWindowsHookEx(ms);
+                }
+                let _ = tx.send(Err("Windows refused to start recording".into()));
+                return;
+            }
+            let _ = tx.send(Ok(()));
+            let mut msg: MSG = mem::zeroed();
+            while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {}
+            UnhookWindowsHookEx(kb);
+            UnhookWindowsHookEx(ms);
+        }));
+        match rx.recv_timeout(std::time::Duration::from_secs(3)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                drop(handle.take());
+                *STATE.lock().unwrap() = None;
+                Err(e)
+            }
+            Err(_) => Err("Recording didn't start".into()),
+        }
+    }
+
+    /// Remove the hooks and return what was recorded.
+    pub fn stop() -> Vec<Ev> {
+        let handle = HANDLE.lock().unwrap().take();
+        if let Some(h) = handle {
+            let tid = THREAD.load(Ordering::SeqCst);
+            unsafe { PostThreadMessageW(tid, WM_QUIT, 0, 0) };
+            let _ = h.join();
+        }
+        STATE.lock().unwrap().take().map(|s| s.events).unwrap_or_default()
+    }
+
+    pub fn is_recording() -> bool {
+        HANDLE.lock().unwrap().as_ref().is_some_and(|h| !h.is_finished())
+    }
+}
+
+pub use rec::{is_recording, start as start_recording, stop as stop_recording};

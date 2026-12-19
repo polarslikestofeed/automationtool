@@ -2,6 +2,7 @@ mod engine;
 mod import_sw;
 mod keys;
 mod platform;
+mod recorder;
 mod store;
 mod workflow;
 
@@ -38,6 +39,7 @@ struct AppState {
     hotkey_problems: Mutex<Vec<String>>,
     dialog: Mutex<Option<DialogInfo>>,
     reply: Reply,
+    recording: std::sync::atomic::AtomicBool,
 }
 
 /// What the small dialog window is showing while a workflow waits.
@@ -229,7 +231,7 @@ fn on_hotkey(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
         return;
     }
     match action {
-        Some(HotkeyAction::Stop) => state.engine.stop(),
+        Some(HotkeyAction::Stop) => stop_everything(app),
         Some(HotkeyAction::Continue) => {
             let pausing = matches!(&*state.dialog.lock().unwrap(), Some(d) if d.kind == "pause");
             if pausing {
@@ -252,7 +254,7 @@ fn on_hotkey(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let state = app.state::<AppState>();
     let list = state.store.lock().unwrap().list();
-    let running = state.engine.is_running();
+    let running = state.engine.is_running() || state.recording.load(std::sync::atomic::Ordering::SeqCst);
 
     let mut runs = SubmenuBuilder::new(app, "Run workflow");
     if list.is_empty() {
@@ -287,7 +289,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "open" => show_main(app),
         "quick" => show_quick_menu(app),
-        "stop" => app.state::<AppState>().engine.stop(),
+        "stop" => stop_everything(app),
         "folder" => {
             let dir = app.state::<AppState>().store.lock().unwrap().dir().to_path_buf();
             let _ = platform::shell_open(&dir.to_string_lossy(), "");
@@ -362,6 +364,119 @@ fn watch_workflows(app: AppHandle) {
             }
         }
     });
+}
+
+// ---------------- recording ----------------
+
+fn stop_everything(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.recording.load(std::sync::atomic::Ordering::SeqCst) {
+        finish_recording(app);
+    } else {
+        state.engine.stop();
+    }
+}
+
+fn begin_recording(app: &AppHandle) -> Res<()> {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<AppState>();
+    if state.engine.is_running() {
+        return Err("Stop the running workflow before recording".into());
+    }
+    if state.recording.swap(true, Ordering::SeqCst) {
+        return Err("Already recording".into());
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.minimize();
+    }
+    show_recorder(app);
+    if let Err(e) = platform::start_recording() {
+        state.recording.store(false, Ordering::SeqCst);
+        hide_window(app, "recorder");
+        show_main(app);
+        return Err(e);
+    }
+    rebuild_tray(app);
+    // Notice if recording ends by itself (time limit).
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let state = app.state::<AppState>();
+        if !state.recording.load(Ordering::SeqCst) {
+            break;
+        }
+        if !platform::is_recording() {
+            finish_recording(&app);
+            break;
+        }
+    });
+    Ok(())
+}
+
+/// Remove the hooks, turn what was recorded into steps and hand them to the
+/// editor.
+fn finish_recording(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.recording.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let events = platform::stop_recording();
+    let stop_hotkey = state.store.lock().unwrap().settings.stop_hotkey.clone();
+    let steps = recorder::to_steps(&events, &recorder::Options { stop_hotkey, min_wait_ms: 1000 });
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        hide_window(&a, "recorder");
+        show_main(&a);
+        let _ = a.emit("recording-finished", steps);
+        rebuild_tray(&a);
+    });
+}
+
+fn hide_window(app: &AppHandle, label: &str) {
+    if let Some(w) = app.get_webview_window(label) {
+        let _ = w.hide();
+    }
+}
+
+fn show_recorder(app: &AppHandle) {
+    let window = match app.get_webview_window("recorder") {
+        Some(w) => w,
+        None => match WebviewWindowBuilder::new(app, "recorder", WebviewUrl::App("index.html?view=recorder".into()))
+            .title("Keyflow is recording")
+            .inner_size(380.0, 54.0)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .visible(false)
+            .build()
+        {
+            Ok(w) => w,
+            Err(_) => return,
+        },
+    };
+    if let Ok(Some(m)) = window.current_monitor().or_else(|_| app.primary_monitor()) {
+        // Top centre of the screen.
+        let scale = m.scale_factor();
+        let w = (380.0 * scale) as i32;
+        let x = m.position().x + (m.size().width as i32 - w) / 2;
+        let y = m.position().y + (12.0 * scale) as i32;
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    let _ = window.show();
+}
+
+// Async so the indicator window can be created without blocking the main
+// thread (sync commands that create windows deadlock on Windows).
+#[tauri::command]
+async fn start_recording(app: AppHandle) -> Res<()> {
+    begin_recording(&app)
+}
+
+#[tauri::command]
+fn stop_recording(app: AppHandle) {
+    finish_recording(&app);
 }
 
 // ---------------- commands ----------------
@@ -595,6 +710,7 @@ pub fn run() {
                 hotkey_problems: Mutex::new(Vec::new()),
                 dialog: Mutex::new(None),
                 reply: Reply::default(),
+                recording: Default::default(),
             });
 
             let handle = app.handle().clone();
@@ -648,6 +764,8 @@ pub fn run() {
             run_draft,
             run_workflow,
             stop_workflow,
+            start_recording,
+            stop_recording,
             get_dialog,
             answer_dialog,
             is_running,

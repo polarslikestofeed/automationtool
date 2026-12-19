@@ -34,6 +34,15 @@ mod other {
         Err(MSG.into())
     }
     pub fn mouse_left(_: bool) {}
+    pub fn start_recording() -> Result<(), String> {
+        Err(MSG.into())
+    }
+    pub fn stop_recording() -> Vec<crate::recorder::Ev> {
+        Vec::new()
+    }
+    pub fn is_recording() -> bool {
+        false
+    }
     pub fn foreground() -> isize {
         0
     }
