@@ -308,16 +308,7 @@ impl Run<'_> {
             Step::Run { path, args } => {
                 platform::shell_open(self.render(path)?.trim(), self.render(args)?.trim())
             }
-            Step::OpenUrl { url } => {
-                let url = self.render(url)?;
-                let url = url.trim();
-                let url = if url.contains("://") || url.starts_with("mailto:") {
-                    url.to_string()
-                } else {
-                    format!("https://{url}")
-                };
-                platform::shell_open(&url, "")
-            }
+            Step::OpenUrl { url } => platform::shell_open(&web_url(&self.render(url)?)?, ""),
             Step::Key { key, ctrl, shift, alt, win, repeat } => {
                 for i in 0..(*repeat).max(1) {
                     if cancelled() {
@@ -441,6 +432,34 @@ impl Run<'_> {
             }
         }
     }
+}
+
+/// Only web and mail links may be opened, so a URL step can't launch
+/// programs or files. A bare address gets `https://`.
+pub fn web_url(url: &str) -> Result<String, String> {
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") {
+        return Ok(url.to_string());
+    }
+    let refuse = || Err(format!("Open URL only opens web (http/https) and mailto links, not \"{url}\""));
+    if url.is_empty() {
+        return Err("No URL given".into());
+    }
+    if url.contains('\\') {
+        return refuse();
+    }
+    // Some other scheme ("file:", "ms-settings:", "c:/")? A "host:port" is fine.
+    if let Some((scheme, rest)) = lower.split_once(':') {
+        let looks_like_scheme = scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic());
+        if looks_like_scheme && !rest.starts_with(|c: char| c.is_ascii_digit()) {
+            return refuse();
+        }
+    }
+    Ok(format!("https://{url}"))
 }
 
 fn origin(rel: RelativeTo) -> Result<(i32, i32), String> {
@@ -668,6 +687,18 @@ mod tests {
         };
         let err = run.steps("x", &wf(vec![Step::RunWorkflow { workflow: "self.json".into() }]), 0);
         assert!(err.unwrap_err().contains("too deeply"));
+    }
+
+    #[test]
+    fn limits_urls() {
+        assert_eq!(web_url("example.com/x").unwrap(), "https://example.com/x");
+        assert_eq!(web_url("localhost:3000").unwrap(), "https://localhost:3000");
+        assert_eq!(web_url(" HTTP://a.b ").unwrap(), "HTTP://a.b");
+        assert_eq!(web_url("mailto:me@x.com").unwrap(), "mailto:me@x.com");
+        assert!(web_url("file:///C:/Windows/system32/cmd.exe").is_err());
+        assert!(web_url("ms-settings:display").is_err());
+        assert!(web_url("C:\\Windows\\notepad.exe").is_err());
+        assert!(web_url("").is_err());
     }
 
     #[test]

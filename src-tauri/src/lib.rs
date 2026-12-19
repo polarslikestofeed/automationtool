@@ -20,6 +20,8 @@ use tauri_plugin_notification::NotificationExt;
 use workflow::Workflow;
 
 const TRAY_ID: &str = "main";
+/// Passed when Windows starts Keyflow at sign-in: start quietly in the tray.
+const STARTUP_ARG: &str = "--minimized";
 
 #[derive(Clone, Debug)]
 enum HotkeyAction {
@@ -340,6 +342,28 @@ fn show_quick_menu(app: &AppHandle) {
     let _ = window.set_focus();
 }
 
+/// Notice workflow files added, edited or deleted outside Keyflow (checked
+/// every two seconds) and reload hotkeys, the tray and the editor list.
+fn watch_workflows(app: AppHandle) {
+    std::thread::spawn(move || {
+        let sig = || app.state::<AppState>().store.lock().unwrap().signature();
+        let mut last = sig();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let now = sig();
+            if now != last {
+                last = now;
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    refresh_hotkeys(&a);
+                    rebuild_tray(&a);
+                    let _ = a.emit("workflows-changed", ());
+                });
+            }
+        }
+    });
+}
+
 // ---------------- commands ----------------
 
 #[tauri::command]
@@ -558,6 +582,10 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![STARTUP_ARG]),
+        ))
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             app.manage(AppState {
@@ -590,6 +618,10 @@ pub fn run() {
                 .build(app)?;
 
             refresh_hotkeys(&handle);
+            if !std::env::args().any(|a| a == STARTUP_ARG) {
+                show_main(&handle);
+            }
+            watch_workflows(handle.clone());
             Ok(())
         })
         .on_window_event(|window, event| {

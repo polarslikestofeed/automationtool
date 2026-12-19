@@ -182,3 +182,35 @@ export function blockLayout(steps: Step[]): { depth: number[]; problem: string |
   if (open.length) problem ??= `Step ${open[open.length - 1].index + 1}: this block has no End`;
   return { depth, problem };
 }
+
+/**
+ * Steps from `start` to the end, made runnable on their own: when starting
+ * inside a block, its Else branch is skipped and its End dropped.
+ */
+export function stepsFrom(steps: Step[], start: number): Step[] {
+  const out: Step[] = [];
+  let depth = 0;
+  for (let i = start; i < steps.length; i++) {
+    const s = steps[i];
+    if (depth === 0 && s.type === "else") {
+      // We were in the If branch: skip the Else branch up to its End.
+      let d = 0;
+      for (i++; i < steps.length; i++) {
+        const t = steps[i].type;
+        if (t === "if" || t === "repeat") d++;
+        else if (t === "end") {
+          if (d === 0) break;
+          d--;
+        }
+      }
+      continue;
+    }
+    if (depth === 0 && s.type === "end") continue;
+    if (s.type === "if" || s.type === "repeat") depth++;
+    if (s.type === "end") depth--;
+    out.push(s);
+  }
+  return out;
+}
+
+export const BLOCK_TYPES: StepType[] = ["if", "else", "repeat", "end"];

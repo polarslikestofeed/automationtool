@@ -160,6 +160,24 @@ impl Store {
         fs::remove_file(self.path_of(id)?).map_err(|e| e.to_string())
     }
 
+    /// Changes whenever a workflow file is added, removed or modified.
+    pub fn signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut files = Vec::new();
+        walk(self.dir(), &mut files);
+        files.sort();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.dir().hash(&mut h);
+        for f in files {
+            f.hash(&mut h);
+            if let Ok(m) = fs::metadata(&f) {
+                m.len().hash(&mut h);
+                m.modified().ok().hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
     /// A free id for `name`, adding " (2)", " (3)"... if taken.
     pub fn free_id(&self, name: &str) -> String {
         let clean: String = name

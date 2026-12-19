@@ -131,7 +131,7 @@ button.danger.subtle { background: transparent; }
 .steps { display: flex; flex-direction: column; gap: 6px; }
 .step {
   display: grid;
-  grid-template-columns: 28px 110px 1fr auto;
+  grid-template-columns: 44px 110px 1fr auto;
   gap: 8px;
   align-items: center;
   background: var(--panel);
@@ -239,3 +239,9 @@ button.danger.subtle { background: transparent; }
 .dialog-head { font-size: 12px; color: var(--muted); cursor: move; }
 .dialog-text { flex: 1; white-space: pre-wrap; overflow-y: auto; }
 .dialog-actions { display: flex; justify-content: space-between; }
+
+.step-num { cursor: grab; user-select: none; display: flex; gap: 4px; justify-content: flex-end; align-items: center; }
+.grip { opacity: 0; color: var(--muted); font-size: 11px; }
+.step:hover .grip { opacity: 1; }
+.step.drag-over { box-shadow: 0 -3px 0 0 var(--accent); }
+.settings label.check-row { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }

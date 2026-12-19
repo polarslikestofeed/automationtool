@@ -16,6 +16,13 @@ interface Props {
   onMove: (delta: number) => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onRunStep: (() => void) | null;
+  onRunFrom: () => void;
+  dragOver: boolean;
+  onDragStart: () => void;
+  onDragOver: () => void;
+  onDrop: () => void;
+  onDragEnd: () => void;
   onError: (msg: string) => void;
 }
 
@@ -23,13 +30,40 @@ export function StepEditor(props: Props) {
   const { step, index, depth, active, onChange } = props;
   const label = step.type === "legacy" ? "Old step" : STEP_LABELS[step.type];
   return (
-    <div className={`step step-${step.type} ${active ? "active" : ""}`} style={{ marginLeft: depth * 28 }}>
-      <div className="step-num">{index + 1}</div>
+    <div
+      className={`step step-${step.type} ${active ? "active" : ""} ${props.dragOver ? "drag-over" : ""}`}
+      style={{ marginLeft: depth * 28 }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        props.onDragOver();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        props.onDrop();
+      }}
+    >
+      <div
+        className="step-num"
+        draggable
+        title="Drag to move"
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = "move";
+          const row = (e.target as HTMLElement).closest(".step");
+          if (row) e.dataTransfer.setDragImage(row, 20, 20);
+          props.onDragStart();
+        }}
+        onDragEnd={props.onDragEnd}
+      >
+        <span className="grip">⋮⋮</span>
+        {index + 1}
+      </div>
       <div className="step-kind">{label}</div>
       <div className="step-body">
         <StepFields {...props} step={step} onChange={onChange} />
       </div>
       <div className="step-tools">
+        {props.onRunStep && <button title="Run just this step" onClick={props.onRunStep}>▶</button>}
+        <button title="Run from this step to the end" onClick={props.onRunFrom}>⏵⏵</button>
         <button title="Move up" onClick={() => props.onMove(-1)}>↑</button>
         <button title="Move down" onClick={() => props.onMove(1)}>↓</button>
         <button title="Duplicate" onClick={props.onDuplicate}>⧉</button>

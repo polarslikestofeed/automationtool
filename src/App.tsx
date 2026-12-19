@@ -5,7 +5,8 @@ import { api, errText } from "./api";
 import { hotkeyFromEvent } from "./keyboard";
 import { DatalistOfWindows, StepEditor } from "./StepEditor";
 import type { NewStepType, RunEvent, Settings, Step, Workflow, WorkflowSummary } from "./types";
-import { STEP_GROUPS, STEP_LABELS, blockLayout, newStep } from "./types";
+import { BLOCK_TYPES, STEP_GROUPS, STEP_LABELS, blockLayout, newStep, stepsFrom } from "./types";
+import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
 
 type Toast = { text: string; error?: boolean } | null;
 
@@ -22,6 +23,16 @@ export default function App() {
   const [windowTitles, setWindowTitles] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  // Undo/redo history of the open workflow.
+  const history = useRef<{ past: Workflow[]; future: Workflow[]; last: number }>({ past: [], future: [], last: 0 });
+  const draftRef = useRef<Workflow | null>(null);
+  const dirtyRef = useRef(false);
+  const currentRef = useRef<string | null>(null);
+  draftRef.current = draft;
+  dirtyRef.current = dirty;
+  currentRef.current = currentId;
 
   const notify = useCallback((text: string, error = false) => {
     setToast({ text, error });
@@ -69,6 +80,19 @@ export default function App() {
         }
       }),
       listen<string[]>("hotkey-problems", ({ payload }) => setProblems(payload)),
+      // A workflow file changed outside the editor.
+      listen("workflows-changed", async () => {
+        await refreshList();
+        const id = currentRef.current;
+        if (id && !dirtyRef.current) {
+          try {
+            setDraft(await api.get(id));
+          } catch {
+            setCurrentId(null);
+            setDraft(null);
+          }
+        }
+      }),
     ];
     window.addEventListener("focus", refreshWindows);
     return () => {
@@ -89,15 +113,49 @@ export default function App() {
       setDraft(wf);
       setDirty(false);
       setShowSettings(false);
+      history.current = { past: [], future: [], last: 0 };
     } catch (e) {
       fail(e);
     }
   };
 
   const update = (fn: (w: Workflow) => Workflow) => {
-    setDraft((d) => (d ? fn(d) : d));
+    const d = draftRef.current;
+    if (!d) return;
+    const h = history.current;
+    // Typing in one field within a moment counts as one undo step.
+    const now = Date.now();
+    if (now - h.last > 700) {
+      h.past.push(d);
+      if (h.past.length > 200) h.past.shift();
+    }
+    h.last = now;
+    h.future = [];
+    setDraft(fn(d));
     setDirty(true);
   };
+
+  const undo = useCallback(() => {
+    const h = history.current;
+    const d = draftRef.current;
+    const prev = h.past.pop();
+    if (!d || !prev) return;
+    h.future.push(d);
+    h.last = 0;
+    setDraft(prev);
+    setDirty(true);
+  }, []);
+
+  const redo = useCallback(() => {
+    const h = history.current;
+    const d = draftRef.current;
+    const next = h.future.pop();
+    if (!d || !next) return;
+    h.past.push(d);
+    h.last = 0;
+    setDraft(next);
+    setDirty(true);
+  }, []);
 
   const save = useCallback(async () => {
     if (!currentId || !draft) return;
@@ -111,14 +169,18 @@ export default function App() {
     }
   }, [currentId, draft, refreshList, notify, fail]);
 
-  const runNow = useCallback(async () => {
-    if (!draft) return;
-    try {
-      await api.runDraft(currentName || "Workflow", draft);
-    } catch (e) {
-      fail(e);
-    }
-  }, [draft, currentName, fail]);
+  const runSteps = useCallback(
+    async (steps?: Step[]) => {
+      if (!draft) return;
+      try {
+        await api.runDraft(currentName || "Workflow", steps ? { ...draft, steps } : draft);
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [draft, currentName, fail],
+  );
+  const runNow = useCallback(() => runSteps(), [runSteps]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -130,10 +192,22 @@ export default function App() {
         e.preventDefault();
         runNow();
       }
+      // Text fields keep their own undo; elsewhere Ctrl+Z undoes edits to steps.
+      const tag = (e.target as HTMLElement).tagName;
+      if (e.ctrlKey && !["INPUT", "TEXTAREA"].includes(tag)) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) {
+          e.preventDefault();
+          undo();
+        } else if (k === "y" || (k === "z" && e.shiftKey)) {
+          e.preventDefault();
+          redo();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [save, runNow]);
+  }, [save, runNow, undo, redo]);
 
   const createNew = async () => {
     if (!confirmDiscard()) return;
@@ -146,6 +220,7 @@ export default function App() {
       setCurrentId(id);
       setDraft(await api.get(id));
       setShowSettings(false);
+      history.current = { past: [], future: [], last: 0 };
     } catch (e) {
       fail(e);
     }
@@ -204,6 +279,14 @@ export default function App() {
       return { ...w, steps };
     });
   // If and Repeat come with their End, so blocks always line up.
+  const moveTo = (from: number, to: number) =>
+    update((w) => {
+      if (from === to) return w;
+      const steps = [...w.steps];
+      const [s] = steps.splice(from, 1);
+      steps.splice(to, 0, s);
+      return { ...w, steps };
+    });
   const addStep = (type: NewStepType) =>
     update((w) => ({
       ...w,
@@ -277,6 +360,8 @@ export default function App() {
                 ) : (
                   <button className="primary" onClick={runNow} title="Run (F5)">▶ Run</button>
                 )}
+                <button onClick={undo} title="Undo (Ctrl+Z)" disabled={!history.current.past.length}>↶</button>
+                <button onClick={redo} title="Redo (Ctrl+Y)" disabled={!history.current.future.length}>↷</button>
                 <button onClick={save} disabled={!dirty} title="Save (Ctrl+S)">{dirty ? "Save" : "Saved"}</button>
                 <button className="danger subtle" onClick={remove}>Delete</button>
               </div>
@@ -334,6 +419,20 @@ export default function App() {
                   onDuplicate={() => update((w) => ({ ...w, steps: [...w.steps.slice(0, i + 1), structuredClone(s), ...w.steps.slice(i + 1)] }))}
                   onDelete={() => update((w) => ({ ...w, steps: w.steps.filter((_, j) => j !== i) }))}
                   onError={fail}
+                  onRunStep={BLOCK_TYPES.includes(s.type) ? null : () => runSteps([s])}
+                  onRunFrom={() => runSteps(stepsFrom(draft.steps, i))}
+                  dragOver={dragOver === i && dragFrom !== null && dragFrom !== i}
+                  onDragStart={() => setDragFrom(i)}
+                  onDragOver={() => setDragOver(i)}
+                  onDrop={() => {
+                    if (dragFrom !== null) moveTo(dragFrom, i);
+                    setDragFrom(null);
+                    setDragOver(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragFrom(null);
+                    setDragOver(null);
+                  }}
                 />
               ))}
               {draft.steps.length === 0 && <p className="hint">Add the first step below.</p>}
@@ -406,8 +505,10 @@ export function HotkeyInput({ value, onChange }: { value: string; onChange: (v: 
 
 function SettingsPanel({ onSaved, onError }: { onSaved: () => void; onError: (e: unknown) => void }) {
   const [s, setS] = useState<Settings | null>(null);
+  const [autostart, setAutostart] = useState(false);
   useEffect(() => {
     api.getSettings().then(setS).catch(onError);
+    autostartEnabled().then(setAutostart).catch(() => {});
   }, [onError]);
   if (!s) return null;
   return (
@@ -438,6 +539,22 @@ function SettingsPanel({ onSaved, onError }: { onSaved: () => void; onError: (e:
       <label>
         Open the quick menu
         <HotkeyInput value={s.menuHotkey} onChange={(v) => setS({ ...s, menuHotkey: v })} />
+      </label>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={autostart}
+          onChange={async (e) => {
+            try {
+              if (e.target.checked) await enableAutostart();
+              else await disableAutostart();
+              setAutostart(await autostartEnabled());
+            } catch (err) {
+              onError(err);
+            }
+          }}
+        />
+        Start Keyflow in the tray when I sign in to Windows
       </label>
       <p className="hint">
         Keyflow works fully offline. It never contacts a server; the only network activity is the web pages your own

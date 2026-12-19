@@ -10,7 +10,8 @@ It's a Tauri 2 app with a Rust engine that calls the Windows APIs directly. It w
 - **Hotkeys**: click the *Hotkey* box and press a combination. Pressing a workflow's hotkey while any workflow is running stops it.
 - **Stop**: press `Ctrl+Alt+Escape` (you can change this in Settings) to stop whatever is running.
 - **Quick menu**: press `Ctrl+Alt+Space` (also changeable), type to filter, and press Enter to run.
-- **Tray**: closing the window keeps Keyflow in the tray. Right-click the tray icon to run workflows or quit.
+- **Tray**: closing the window keeps Keyflow in the tray. Right-click the tray icon to run workflows or quit. Settings has an option to start Keyflow in the tray when you sign in to Windows.
+- **Editing**: drag a step by its number to move it. ▶ runs just that step, and ⏵⏵ runs from that step to the end. Ctrl+Z / Ctrl+Y undo and redo. Workflow files you change outside Keyflow are picked up automatically.
 - **Logic**: *If* (on the clipboard, a variable, the active window, or whether a window is open) with an optional *Else*, *Repeat N times*, *Pause* (waits for *Continue* or `Ctrl+Alt+Enter`), and *Run workflow*, which reuses another workflow's steps. Adding an *If* or *Repeat* also adds its *End*.
 - **Variables**: *Ask me* pops up a question, *Set variable* stores a value, and *Copy selection* puts the selected text into a variable. Write `{{name}}` in any text to use one. `{{clipboard}}`, `{{date}}`, `{{time}}` and `{{repeat}}` (the current pass of a Repeat) are always available.
 - **Old workflows**: *Import old .sw files* converts files from the old app. It converts if, repeat, prompts, sub-workflows, drag, hold/release and wait-for-keypress too. Anything it doesn't recognise is kept as a greyed-out "Old step" entry and skipped when the workflow runs.
@@ -55,6 +56,7 @@ Workflows are plain JSON files in `Documents\Keyflow Workflows` (you can change 
 
 - Conditions: `subject` is `clipboard`, `variable`, `activeWindow` or `windowExists`. `op` is `equals`, `contains`, `startsWith`, `endsWith`, `isEmpty` or `matches` (a regular expression). Comparisons ignore case and surrounding spaces.
 
+- `openUrl` only opens `http`, `https` and `mailto` links; a bare address like `example.com` gets `https://`.
 - `window` (and `focusWindow`) matches a window whose title contains the text (case-insensitive), or the program when the text ends in `.exe`.
 - Key names: single characters (`a`, `7`, `;`) or `Enter`, `Tab`, `Esc`, `Space`, `Backspace`, `Delete`, `Home`, `End`, `PgUp`, `PgDn`, `Up`/`Down`/`Left`/`Right`, `F1`–`F24`, `LWin`, `AppsKey`, `PrintScreen`, `Numpad0`–`Numpad9`, media and volume keys.
 - Clicks with `relativeTo: "window"` are measured from the top-left corner of the active window. Use the *Pick (3s)* button to capture a position.
@@ -75,7 +77,11 @@ Every push builds on GitHub Actions. Each run has two downloads:
 - **Keyflow-portable**: a `Keyflow` folder with `Keyflow.exe` and a `Keyflow Workflows` folder. No install is needed. Run it from anywhere, including a USB stick. Because the `Keyflow Workflows` folder sits next to the exe, settings and workflows are stored there too, not in your user profile.
 - **Keyflow-installer**: a per-user installer that adds Start menu shortcuts.
 
-Both need Microsoft Edge WebView2, which is built into Windows 10 and 11.
+Both need Microsoft Edge WebView2, which is built into Windows 10 and 11. The installer never downloads anything.
+
+### Privacy
+
+Keyflow makes no network connections, never reads keyboard state and installs no keyboard hooks. Hotkeys are registered with Windows' `RegisterHotKey`, and workflows only send the input you wrote into them.
 
 ### Layout
 
@@ -89,6 +95,4 @@ Both need Microsoft Edge WebView2, which is built into Windows 10 and 11.
 
 ## Roadmap
 
-- Record a workflow from your actions
 - Per-app workflow lists in the quick menu
-- Drag-and-drop to reorder steps
