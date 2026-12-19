@@ -58,10 +58,6 @@ mod other {
         (0, 0)
     }
     pub fn click(_: &str, _: u32) {}
-    pub fn modifiers_held() -> bool {
-        false
-    }
-    pub fn release_modifiers() {}
     pub fn list_windows() -> Vec<WindowInfo> {
         Vec::new()
     }

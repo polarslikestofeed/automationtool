@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+    SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN,
     MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
@@ -32,7 +32,6 @@ const VK_SHIFT: u16 = 0x10;
 const VK_CONTROL: u16 = 0x11;
 const VK_MENU: u16 = 0x12;
 const VK_LWIN: u16 = 0x5B;
-const VK_RWIN: u16 = 0x5C;
 const VK_RETURN: u16 = 0x0D;
 const VK_TAB: u16 = 0x09;
 
@@ -182,23 +181,6 @@ pub fn click(button: &str, clicks: u32) {
 
 pub fn mouse_left(down: bool) {
     send(&[mouse(if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP })]);
-}
-
-pub fn modifiers_held() -> bool {
-    [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|vk| unsafe { GetAsyncKeyState(*vk as i32) } < 0)
-}
-
-pub fn release_modifiers() {
-    let inputs: Vec<INPUT> = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .filter(|vk| unsafe { GetAsyncKeyState(**vk as i32) } < 0)
-        .map(|vk| vk_event(*vk, *vk == VK_LWIN || *vk == VK_RWIN, false))
-        .collect();
-    if !inputs.is_empty() {
-        send(&inputs);
-    }
 }
 
 // ---------- windows ----------

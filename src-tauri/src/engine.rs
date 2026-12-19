@@ -175,13 +175,10 @@ impl Run<'_> {
     }
 
     fn start(&mut self, name: &str, wf: &Workflow) -> Result<(), String> {
-        // Triggered by a hotkey, the user may still be holding Ctrl/Alt/etc.
-        // Wait for them to let go so they don't combine with our keystrokes.
-        let wait_start = Instant::now();
-        while platform::modifiers_held() && wait_start.elapsed() < Duration::from_millis(1500) {
-            self.engine.sleep(Duration::from_millis(20));
-        }
-        platform::release_modifiers();
+        // Hotkey runs start when the key is released; a short grace period
+        // lets the user's fingers come off the modifier keys too. Keyflow
+        // never reads keyboard state, so it can't see what's being typed.
+        self.engine.sleep(Duration::from_millis(250));
         self.steps(name, wf, 0)
     }
 

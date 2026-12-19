@@ -217,9 +217,15 @@ fn refresh_hotkeys(app: &AppHandle) {
     let _ = app.emit("hotkey-problems", problems);
 }
 
-fn on_hotkey(app: &AppHandle, shortcut: &Shortcut) {
+/// Stop, Continue and the quick menu act on key press. Workflows start on key
+/// release, so the hotkey's own keys don't mix with the workflow's keystrokes.
+fn on_hotkey(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
     let state = app.state::<AppState>();
     let action = state.hotkeys.lock().unwrap().get(&shortcut.id()).cloned();
+    let on_release = matches!(action, Some(HotkeyAction::Run(_)));
+    if pressed == on_release {
+        return;
+    }
     match action {
         Some(HotkeyAction::Stop) => state.engine.stop(),
         Some(HotkeyAction::Continue) => {
@@ -546,9 +552,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        on_hotkey(app, shortcut);
-                    }
+                    on_hotkey(app, shortcut, event.state() == ShortcutState::Pressed);
                 })
                 .build(),
         )
